@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nfl-scenario-engine"
+version = "0.1.0"
+description = "Motor jerarquico y simulador Monte Carlo por escenarios para la NFL"
+requires-python = ">=3.10"
+dependencies = [
+    "nflreadpy>=0.1.5",
+    "polars>=1.8.0",
+    "pydantic>=2.7.0",
+    "pyarrow>=15.0.0",
+    "numpy>=1.26.0",
+    "scipy>=1.13.0",
+    "numba>=0.60.0",
+    "lightgbm>=4.4.0",
+    "streamlit>=1.38.0",
+    "plotly>=5.24.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2.0",
+    "mypy>=1.11.0",
+    "ruff>=0.6.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.mypy]
+mypy_path = "src"
+explicit_package_bases = true
+python_version = "3.10"
+strict = true
+ignore_missing_imports = true

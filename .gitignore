@@ -1,0 +1,25 @@
+# Entornos virtuales y caches de Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# Datos pesados descargables automaticamente desde nflverse (NO subir a GitHub)
+data/canonical/*.parquet
+data/raw_cache/
+
+# Conservar reportes JSON ligeros de auditoria Walk-Forward para la Pestana 6
+!data/evaluations/
+!data/evaluations/*.json
+
+# Secretos locales y archivos del sistema
+.streamlit/secrets.toml
+.DS_Store
+Thumbs.db
+.env
