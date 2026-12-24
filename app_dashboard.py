@@ -373,7 +373,6 @@ def _render_teams_and_standings_tab(
             build_team_unit_strength_chart(aw_r, hm_r, away_vis, home_vis),
             use_container_width=True,
                 config=PLOTLY_CLEAN_CONFIG,
-                config=PLOTLY_CLEAN_CONFIG,
         )
 
     with tb_col:
@@ -455,7 +454,6 @@ def _render_teams_and_standings_tab(
     st.plotly_chart(
         build_league_power_quadrant_chart(league_df, away_abbr, home_abbr, away_vis, home_vis),
         use_container_width=True,
-                config=PLOTLY_CLEAN_CONFIG,
                 config=PLOTLY_CLEAN_CONFIG,
     )
 
@@ -928,7 +926,6 @@ def main() -> None:
                 build_team_volume_comparison_chart(overall_df, home_vis, away_vis, top_n_per_team=5),
                 use_container_width=True,
                 config=PLOTLY_CLEAN_CONFIG,
-                config=PLOTLY_CLEAN_CONFIG,
             )
         with c_right:
             st.markdown("#### Perfil Tactico por Escenario (`M1 LightGBM PROE`)")
@@ -1155,7 +1152,6 @@ def main() -> None:
                 ),
                 use_container_width=True,
                 config=PLOTLY_CLEAN_CONFIG,
-                config=PLOTLY_CLEAN_CONFIG,
             )
         with g_right:
             st.plotly_chart(
@@ -1169,7 +1165,6 @@ def main() -> None:
                     proj_p90=proj_p90,
                 ),
                 use_container_width=True,
-                config=PLOTLY_CLEAN_CONFIG,
                 config=PLOTLY_CLEAN_CONFIG,
             )
 
@@ -1349,7 +1344,6 @@ def main() -> None:
                     metric_label=h2h_lbl,
                 ),
                 use_container_width=True,
-                config=PLOTLY_CLEAN_CONFIG,
                 config=PLOTLY_CLEAN_CONFIG,
             )
         else:

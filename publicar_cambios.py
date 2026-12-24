@@ -1,6 +1,6 @@
 # Archivo: publicar_cambios.py
 """
-Publicador inmediato a GitHub + Streamlit Community Cloud:
+Publicador inmediato a GitHub + Streamlit Community Cloud con verificacion previa de sintaxis:
 - Ejecucion instantanea (1 comando):
     python publicar_cambios.py
     python publicar_cambios.py "Ajuste visual"
@@ -23,7 +23,25 @@ def _run_git(args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], capture_output=True, text=True)
 
 
+def _verify_python_syntax(root: Path) -> bool:
+    for p in root.rglob("*.py"):
+        if any(part in IGNORE_DIRS for part in p.parts):
+            continue
+        try:
+            src = p.read_text(encoding="utf-8")
+            compile(src, str(p.relative_to(root)), "exec")
+        except SyntaxError as exc:
+            print(f"[BLOQUEADO POR SINTAXIS] {exc.filename}:{exc.lineno} -> {exc.msg}")
+            return False
+    return True
+
+
 def publish_once(message: str = "") -> bool:
+    root = Path.cwd()
+    if not _verify_python_syntax(root):
+        print("[ABORTADO] Corrige el error de sintaxis antes de publicar a la web.")
+        return False
+
     status = _run_git(["status", "--porcelain"])
     if status.returncode != 0:
         print(f"[ERROR GIT] {status.stderr.strip()}")
