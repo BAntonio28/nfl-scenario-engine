@@ -45,6 +45,7 @@ from scenarios.aggregator import (
 )
 from simulator.monte_carlo import SimulationOutput, run_monte_carlo_simulation
 from ui.charts import (
+    PLOTLY_CLEAN_CONFIG,
     SCENARIO_SHORT_AXIS,
     build_backtest_reliability_chart,
     build_head_to_head_distribution_chart,
@@ -70,6 +71,7 @@ st.set_page_config(
     page_title="NFL Scenario Engine - Proyecciones Monte Carlo",
     page_icon="🏈",
     layout="wide",
+    initial_sidebar_state="auto",
 )
 
 EXTRA_UI_PBP_COLUMNS: tuple[str, ...] = ("epa", "interception", "fumble_lost", "first_down")
@@ -263,12 +265,12 @@ def _render_matchup_header(
     col_a, col_mid, col_h = st.columns([3, 4, 3])
     with col_a:
         st.markdown(
-            f"<div style='background: linear-gradient(135deg, {away_vis.primary_color}55, #0F172A77); "
+            f"<div class='nfl-team-card' style='background: linear-gradient(135deg, {away_vis.primary_color}55, #0F172A77); "
             f"border-left: 6px solid {away_vis.accent_color}; padding: 15px; border-radius: 10px; text-align: center;'>"
             f"<img src='{away_vis.logo_url}' width='78' style='margin-bottom:6px;'/><br/>"
-            f"<span style='font-size:1.30rem; font-weight:800; color:#F8FAFC;'>{away_vis.team_name}</span><br/>"
+            f"<span class='nfl-team-title' style='font-size:1.30rem; font-weight:800; color:#F8FAFC;'>{away_vis.team_name}</span><br/>"
             f"{aw_rec_badge}"
-            f"<span style='font-size:2.25rem; font-weight:900; color:{away_vis.accent_color};'>{macro.away_mean_pts:.1f} pts</span><br/>"
+            f"<span class='nfl-team-pts' style='font-size:2.25rem; font-weight:900; color:{away_vis.accent_color};'>{macro.away_mean_pts:.1f} pts</span><br/>"
             f"<span style='font-size:1.0rem; color:#F1F5F9;'>Prob. Victoria: <b>{macro.away_win_prob * 100:.1f}%</b></span>"
             f"</div>",
             unsafe_allow_html=True,
@@ -276,7 +278,7 @@ def _render_matchup_header(
 
     with col_mid:
         st.markdown(
-            f"<div style='padding: 14px; border-radius: 10px; text-align: center; border: 1px solid #47556988; background:#0F172A44;'>"
+            f"<div class='nfl-mid-card' style='padding: 14px; border-radius: 10px; text-align: center; border: 1px solid #47556988; background:#0F172A44;'>"
             f"<span style='font-size:0.88rem; text-transform:uppercase; letter-spacing:1px; color:#94A3B8;'>"
             f"Temporada {ctx.season} • Semana {ctx.week} • Corte Point-in-Time: Sem {ctx.as_of_week}</span><br/>"
             f"<span style='font-size:1.65rem; font-weight:800; color:#F8FAFC;'>{away_vis.team_abbr} @ {home_vis.team_abbr}</span><br/>"
@@ -298,12 +300,12 @@ def _render_matchup_header(
 
     with col_h:
         st.markdown(
-            f"<div style='background: linear-gradient(225deg, {home_vis.primary_color}55, #0F172A77); "
+            f"<div class='nfl-team-card' style='background: linear-gradient(225deg, {home_vis.primary_color}55, #0F172A77); "
             f"border-right: 6px solid {home_vis.accent_color}; padding: 15px; border-radius: 10px; text-align: center;'>"
             f"<img src='{home_vis.logo_url}' width='78' style='margin-bottom:6px;'/><br/>"
-            f"<span style='font-size:1.30rem; font-weight:800; color:#F8FAFC;'>{home_vis.team_name}</span><br/>"
+            f"<span class='nfl-team-title' style='font-size:1.30rem; font-weight:800; color:#F8FAFC;'>{home_vis.team_name}</span><br/>"
             f"{hm_rec_badge}"
-            f"<span style='font-size:2.25rem; font-weight:900; color:{home_vis.accent_color};'>{macro.home_mean_pts:.1f} pts</span><br/>"
+            f"<span class='nfl-team-pts' style='font-size:2.25rem; font-weight:900; color:{home_vis.accent_color};'>{macro.home_mean_pts:.1f} pts</span><br/>"
             f"<span style='font-size:1.0rem; color:#F1F5F9;'>Prob. Victoria: <b>{macro.home_win_prob * 100:.1f}%</b></span>"
             f"</div>",
             unsafe_allow_html=True,
@@ -351,7 +353,7 @@ def _render_teams_and_standings_tab(
                 f"<span style='font-size:0.90rem; color:#94A3B8;'>Local: {prof['home_record_str']} | "
                 f"Visitante: {prof['away_record_str']} | Divisional: {prof['div_record_str']}</span>"
                 f"<hr style='border-color:#334155; margin:10px 0;'/>"
-                f"<div style='display:flex; justify-content:space-around; text-align:center;'>"
+                f"<div class='nfl-unit-grid' style='display:flex; justify-content:space-around; text-align:center;'>"
                 f"<div><span style='font-size:0.82rem; color:#94A3B8;'>PODER NETO</span><br/>"
                 f"<span style='font-size:1.22rem; font-weight:800; color:{p_col};'>#{prof['power_rank']} NFL</span><br/>"
                 f"<span style='font-size:0.88rem;'>{float(prof['net_pts_pg']):+.1f} pts/j</span></div>"
@@ -370,6 +372,8 @@ def _render_teams_and_standings_tab(
         st.plotly_chart(
             build_team_unit_strength_chart(aw_r, hm_r, away_vis, home_vis),
             use_container_width=True,
+                config=PLOTLY_CLEAN_CONFIG,
+                config=PLOTLY_CLEAN_CONFIG,
         )
 
     with tb_col:
@@ -451,6 +455,8 @@ def _render_teams_and_standings_tab(
     st.plotly_chart(
         build_league_power_quadrant_chart(league_df, away_abbr, home_abbr, away_vis, home_vis),
         use_container_width=True,
+                config=PLOTLY_CLEAN_CONFIG,
+                config=PLOTLY_CLEAN_CONFIG,
     )
 
     st.markdown("#### Clasificacion Oficial y Rankings Completos de las 32 Franquicias NFL")
@@ -568,7 +574,7 @@ def _render_walk_forward_audit_tab() -> None:
 
     c_chart, c_table = st.columns([5, 5])
     with c_chart:
-        st.plotly_chart(build_backtest_reliability_chart(rep), use_container_width=True)
+        st.plotly_chart(build_backtest_reliability_chart(rep), use_container_width=True, config=PLOTLY_CLEAN_CONFIG)
     with c_table:
         st.markdown("#### Calibracion Auditada por Posicion (`Capa 5`)")
         pos_rows: list[dict[str, Any]] = []
@@ -620,7 +626,108 @@ def _enforce_optional_cloud_password() -> None:
     st.stop()
 
 
+def _inject_responsive_mobile_and_chart_css() -> None:
+    """
+    Estilos responsivos para celular y escritorio:
+    - Oculta botones flotantes de Plotly y de pantalla completa de Streamlit sobre las graficas.
+    - Habilita scroll tactil natural + expandir con dos dedos (pinch-to-zoom) en telefono.
+    - Adapta pestañas en carrusel tactil deslizable, margenes compactos y tipografia fluida en movil.
+    """
+    st.markdown(
+        """
+        <style>
+        /* 1. Ocultar todos los botones superpuestos en graficas (Plotly modebar + Streamlit fullscreen) */
+        .modebar, .modebar-container,
+        [data-testid="StyledFullScreenButton"],
+        [data-testid="stElementToolbar"],
+        button[title="View fullscreen"] {
+            display: none !important;
+            visibility: hidden !important;
+        }
+
+        /* 2. Permitir scroll vertical suave y zoom pellizcando (pinch-zoom) en pantallas tactiles */
+        .js-plotly-plot,
+        .js-plotly-plot .plot-container,
+        .js-plotly-plot .svg-container,
+        .js-plotly-plot .nsewdrag {
+            touch-action: pan-x pan-y pinch-zoom !important;
+        }
+
+        /* 3. Pestañas deslizables horizontalmente tipo app movil con excelente contraste */
+        div[data-testid="stTabs"] [data-baseweb="tab-list"] {
+            overflow-x: auto !important;
+            overflow-y: hidden !important;
+            flex-wrap: nowrap !important;
+            -webkit-overflow-scrolling: touch !important;
+            scrollbar-width: none !important;
+            gap: 0.45rem !important;
+            padding-bottom: 4px !important;
+        }
+        div[data-testid="stTabs"] [data-baseweb="tab-list"]::-webkit-scrollbar {
+            display: none !important;
+        }
+        div[data-testid="stTabs"] button[data-baseweb="tab"] {
+            white-space: nowrap !important;
+            padding: 0.55rem 0.90rem !important;
+            border-radius: 8px 8px 0 0 !important;
+            font-size: 0.95rem !important;
+            font-weight: 600 !important;
+        }
+
+        /* 4. Tarjetas KPI legibles sin truncar cifras */
+        [data-testid="stMetricValue"] {
+            font-size: clamp(1.25rem, 3.8vw, 1.75rem) !important;
+            line-height: 1.2 !important;
+        }
+        [data-testid="stMetricLabel"] {
+            font-size: clamp(0.82rem, 2.5vw, 0.95rem) !important;
+        }
+
+        /* 5. Adaptacion especifica para celulares y tablets verticales (<= 768px) */
+        @media (max-width: 768px) {
+            .block-container {
+                padding-left: 0.65rem !important;
+                padding-right: 0.65rem !important;
+                padding-top: 2.4rem !important;
+                padding-bottom: 2.0rem !important;
+            }
+            .nfl-team-card {
+                padding: 11px !important;
+                margin-bottom: 8px !important;
+            }
+            .nfl-team-card img {
+                width: 58px !important;
+            }
+            .nfl-team-title {
+                font-size: 1.12rem !important;
+            }
+            .nfl-team-pts {
+                font-size: 1.85rem !important;
+            }
+            .nfl-mid-card {
+                padding: 10px !important;
+                margin-bottom: 8px !important;
+            }
+            .nfl-unit-grid {
+                flex-wrap: wrap !important;
+                gap: 10px !important;
+            }
+            .nfl-unit-grid > div {
+                min-width: 92px !important;
+            }
+            div[data-testid="stTabs"] button[data-baseweb="tab"] {
+                padding: 0.48rem 0.72rem !important;
+                font-size: 0.86rem !important;
+            }
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def main() -> None:
+    _inject_responsive_mobile_and_chart_css()
     _enforce_optional_cloud_password()
     if "refresh_token" not in st.session_state:
         st.session_state["refresh_token"] = 0
@@ -814,12 +921,14 @@ def main() -> None:
     ])
 
     with tab_macro:
-        st.plotly_chart(build_scenario_probability_bar(macro, home_vis, away_vis), use_container_width=True)
+        st.plotly_chart(build_scenario_probability_bar(macro, home_vis, away_vis), use_container_width=True, config=PLOTLY_CLEAN_CONFIG)
         c_left, c_right = st.columns([6.2, 3.8])
         with c_left:
             st.plotly_chart(
                 build_team_volume_comparison_chart(overall_df, home_vis, away_vis, top_n_per_team=5),
                 use_container_width=True,
+                config=PLOTLY_CLEAN_CONFIG,
+                config=PLOTLY_CLEAN_CONFIG,
             )
         with c_right:
             st.markdown("#### Perfil Tactico por Escenario (`M1 LightGBM PROE`)")
@@ -1045,6 +1154,8 @@ def main() -> None:
                     overall_p50=proj_p50,
                 ),
                 use_container_width=True,
+                config=PLOTLY_CLEAN_CONFIG,
+                config=PLOTLY_CLEAN_CONFIG,
             )
         with g_right:
             st.plotly_chart(
@@ -1058,6 +1169,8 @@ def main() -> None:
                     proj_p90=proj_p90,
                 ),
                 use_container_width=True,
+                config=PLOTLY_CLEAN_CONFIG,
+                config=PLOTLY_CLEAN_CONFIG,
             )
 
         t_left, t_right = st.columns([6.0, 4.0])
@@ -1236,6 +1349,8 @@ def main() -> None:
                     metric_label=h2h_lbl,
                 ),
                 use_container_width=True,
+                config=PLOTLY_CLEAN_CONFIG,
+                config=PLOTLY_CLEAN_CONFIG,
             )
         else:
             if all_inj_entries:
