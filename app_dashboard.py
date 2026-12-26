@@ -158,8 +158,8 @@ def load_canonical_tables(refresh_token: int) -> dict[str, pl.DataFrame]:
     schedules = pl.read_parquet(c_dir / "schedules.parquet")
     rosters_raw = pl.read_parquet(c_dir / "rosters_weekly.parquet")
     r_cols = [c for c in ROSTER_SLIM_COLS if c in rosters_raw.columns]
-    extra_r = [c for c in ("headshot", "headshot_url", "status") if c in rosters_raw.columns]
-    rosters = rosters_raw.select(r_cols + extra_r)
+    extra_r = [c for c in ("headshot", "headshot_url", "status") if c in rosters_raw.columns and c not in r_cols]
+    rosters = rosters_raw.select(list(dict.fromkeys(r_cols + extra_r)))
 
     snaps_raw = pl.read_parquet(c_dir / "snap_counts.parquet")
     s_cols = [c for c in SNAP_SLIM_COLS if c in snaps_raw.columns]
