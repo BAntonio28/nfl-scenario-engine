@@ -17,6 +17,25 @@ _SRC = str(_Path(__file__).resolve().parent / "src")
 if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
+# Recarga automatica en caliente para Streamlit Cloud cuando git push actualiza archivos en src/
+_MTIME_CACHE: dict[str, float] = getattr(sys, "_nfl_src_mtimes", {})
+setattr(sys, "_nfl_src_mtimes", _MTIME_CACHE)
+for _m_name, _m_obj in list(sys.modules.items()):
+    _m_file = getattr(_m_obj, "__file__", None)
+    if isinstance(_m_file, str) and _m_file.startswith(_SRC):
+        try:
+            _mt = _Path(_m_file).stat().st_mtime
+        except OSError:
+            continue
+        if _MTIME_CACHE.get(_m_file) != _mt:
+            sys.modules.pop(_m_name, None)
+            if "." in _m_name:
+                _pkg_n, _child_n = _m_name.rsplit(".", 1)
+                _pkg_m = sys.modules.get(_pkg_n)
+                if _pkg_m is not None and hasattr(_pkg_m, _child_n):
+                    delattr(_pkg_m, _child_n)
+        _MTIME_CACHE[_m_file] = _mt
+
 import json
 from pathlib import Path
 from typing import Any
@@ -79,6 +98,14 @@ from ui.visual_assets import (
     build_team_visual_catalog,
     resolve_player_photo,
 )
+
+for _m_obj in list(sys.modules.values()):
+    _m_file = getattr(_m_obj, "__file__", None)
+    if isinstance(_m_file, str) and _m_file.startswith(_SRC) and _m_file not in _MTIME_CACHE:
+        try:
+            _MTIME_CACHE[_m_file] = _Path(_m_file).stat().st_mtime
+        except OSError:
+            pass
 
 st.set_page_config(
     page_title="NFL Scenario Engine - Proyecciones Monte Carlo",
