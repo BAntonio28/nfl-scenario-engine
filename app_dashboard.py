@@ -24,7 +24,7 @@ import numpy as np
 import polars as pl
 import streamlit as st
 
-from contracts.bundle import AvailabilityOverride, GameParameterBundle, PlayerParameterProfile
+from contracts.bundle import AvailabilityOverride, GameParameterBundle, PlayerParameterSpec
 from contracts.regimes import ALL_REGIMES, ScoreRegime
 from evaluation.actuals import ActualGameOutcome, extract_game_actual_player_stats
 from features.point_in_time import PBP_CANONICAL_COLUMNS, build_point_in_time_pbp
@@ -1213,7 +1213,7 @@ def main() -> None:
     p_selector_map = {
         f"{r['full_name']} ({r['team_abbr']} - {r['position']})": r for r in ov_dicts
     }
-    bundle_players_by_id: dict[str, PlayerParameterProfile] = {
+    bundle_players_by_id: dict[str, PlayerParameterSpec] = {
         p.gsis_id: p for p in (list(bundle.away.players) + list(bundle.home.players))
     }
 

@@ -5,7 +5,7 @@ import math
 from typing import Any
 import polars as pl
 
-from contracts.bundle import GameParameterBundle, PlayerParameterProfile
+from contracts.bundle import GameParameterBundle, PlayerParameterSpec
 from contracts.regimes import ScoreRegime
 from models.common import clamp, normalize_team_abbr, polars_norm_team_expr, safe_float
 from models.m4_defense_context import DefensiveContextModifiers
@@ -750,7 +750,7 @@ def find_historical_twin_games(
 
 
 def compute_player_projection_waterfall(
-    player_profile: PlayerParameterProfile | None,
+    player_profile: PlayerParameterSpec | None,
     def_mods: DefensiveContextModifiers,
     recent_avg: float,
     has_recent_games: bool,
