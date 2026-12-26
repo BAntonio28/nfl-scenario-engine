@@ -13,6 +13,12 @@ EXTRA_ANALYTICS_PBP_COLS: tuple[str, ...] = (
     "interception",
     "fumble_lost",
     "first_down",
+    "qb_hit",
+    "shotgun",
+    "no_huddle",
+    "pass_location",
+    "run_location",
+    "run_gap",
 )
 
 
@@ -22,8 +28,8 @@ def sync_canonical_store(
     force_clear_cache: bool = True,
 ) -> dict[str, Path]:
     """
-    Sincroniza tablas canonicas desde nflverse podando al vuelo las ~330 columnas sobrantes de PBP
-    y liberando RAM/disco entre cada tabla (optimizado para Streamlit Community Cloud y PC local).
+    Sincroniza tablas canonicas desde nflverse conservando columnas tacticas ligeras
+    y podando las ~320 columnas sobrantes en RAM para Streamlit Community Cloud y PC local.
     """
     cache_dir = base_data_dir / "raw_cache"
     canonical_dir = base_data_dir / "canonical"
@@ -113,7 +119,6 @@ def sync_canonical_store(
     except Exception:
         pass
 
-    # Limpiar cache crudo temporal para ahorrar disco y memoria en la nube
     try:
         if cache_dir.exists():
             shutil.rmtree(cache_dir)

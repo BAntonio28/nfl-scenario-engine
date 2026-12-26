@@ -1,11 +1,12 @@
 # Archivo: app_dashboard.py
 """
-Interfaz Grafica Analitica v3C (Solo Lectura sobre Capas 0 a 5) - NFL Scenario Engine.
+Interfaz Grafica Analitica v3E (Solo Lectura sobre Capas 0 a 5) - NFL Scenario Engine.
 Incluye:
-- Pestana 3 renovada: Grafica de Rangos P10-P50-P90 por Escenario (reemplaza Boxplot/Violin) + Ultimos 5 Juegos Reales.
-- Nueva Pestana 5: Estadisticas Generales por Equipo, Rankings Ofensivos/Defensivos (#1 a #32) y Clasificaciones NFL.
-- Tipografia ampliada, paleta de alto contraste y selectores con estado persistente y cache instantanea.
-Ejecutar con: python -m streamlit run app_dashboard.py
+- Inteligencia Tactica Point-in-Time: Arquetipos de Esquema, Matriz Termica Frente a Frente,
+  Radar de Valores Ocultos (WOPR, Air Yards, YAC, Green Zone) y Buscador de Partidos Gemelos.
+- Graficas de Alta Densidad Visual sin botones: Curva de Superar Umbrales P(Valor >= X),
+  Cascada (Waterfall) explicativa por jugador y doble etiqueta visible en Escenarios y Ultimos 5.
+- Diseno responsivo movil con zoom limpio (pinch-to-zoom en celular / rueda del mouse en PC).
 """
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ import numpy as np
 import polars as pl
 import streamlit as st
 
-from contracts.bundle import AvailabilityOverride, GameParameterBundle
+from contracts.bundle import AvailabilityOverride, GameParameterBundle, PlayerParameterProfile
 from contracts.regimes import ALL_REGIMES, ScoreRegime
 from evaluation.actuals import ActualGameOutcome, extract_game_actual_player_stats
 from features.point_in_time import PBP_CANONICAL_COLUMNS, build_point_in_time_pbp
@@ -49,12 +50,24 @@ from ui.charts import (
     SCENARIO_SHORT_AXIS,
     build_backtest_reliability_chart,
     build_head_to_head_distribution_chart,
+    build_head_to_head_exceedance_chart,
     build_league_power_quadrant_chart,
     build_player_last5_trend_chart,
+    build_player_projection_waterfall_chart,
     build_player_scenario_range_chart,
     build_scenario_probability_bar,
+    build_tactical_matchup_heatmap,
     build_team_unit_strength_chart,
     build_team_volume_comparison_chart,
+)
+from ui.tactical_insights import (
+    MatchupEnvironmentAlert,
+    compute_league_tactical_fingerprints,
+    compute_player_opportunity_metrics,
+    compute_player_projection_waterfall,
+    detect_hidden_value_players,
+    find_historical_twin_games,
+    inspect_matchup_environment,
 )
 from ui.team_player_history import (
     compute_league_team_profiles,
@@ -74,7 +87,18 @@ st.set_page_config(
     initial_sidebar_state="auto",
 )
 
-EXTRA_UI_PBP_COLUMNS: tuple[str, ...] = ("epa", "interception", "fumble_lost", "first_down")
+EXTRA_UI_PBP_COLUMNS: tuple[str, ...] = (
+    "epa",
+    "interception",
+    "fumble_lost",
+    "first_down",
+    "qb_hit",
+    "shotgun",
+    "no_huddle",
+    "pass_location",
+    "run_location",
+    "run_gap",
+)
 
 
 def _rank_badge_color(rk: int) -> str:
@@ -165,6 +189,20 @@ def get_cached_league_profiles(
     )
 
 
+@st.cache_data(show_spinner="Analizando esquemas tacticos y arquetipos NFL...")
+def get_cached_tactical_fingerprints(
+    season: int,
+    as_of_week: int,
+    refresh_token: int,
+) -> tuple[pl.DataFrame, bool]:
+    tables = load_canonical_tables(refresh_token)
+    return compute_league_tactical_fingerprints(
+        pbp=tables["pbp"],
+        season=season,
+        as_of_week=as_of_week,
+    )
+
+
 @st.cache_resource(show_spinner="Ejecutando simulacion Monte Carlo...")
 def _cached_simulation_run(
     game_id: str,
@@ -233,15 +271,16 @@ def _render_matchup_header(
     away_vis: TeamVisualIdentity,
     home_vis: TeamVisualIdentity,
     sched_row: dict[str, Any],
+    env_alert: MatchupEnvironmentAlert,
     away_prof: dict[str, Any] | None = None,
     home_prof: dict[str, Any] | None = None,
 ) -> None:
     macro = summarize_matchup_macro(sim_out, home_team=home_vis.team_abbr, away_team=away_vis.team_abbr)
     ctx = bundle.context
     weather_txt = (
-        "Estadio Techado / Domo (70 F)"
+        f"Domo / Techado (70 F) • {env_alert.surface_label}"
         if ctx.is_dome
-        else f"Exterior | Viento: {ctx.wind_mph:.0f} mph | Temp: {ctx.temp_f:.0f} F"
+        else f"{env_alert.surface_label} | Viento: {ctx.wind_mph:.0f} mph | Temp: {ctx.temp_f:.0f} F"
     )
     fav_txt = (
         f"{home_vis.team_abbr} -{abs(ctx.nflverse_spread_line):.1f}"
@@ -250,13 +289,13 @@ def _render_matchup_header(
     )
 
     aw_rec_badge = (
-        f"<span style='font-size:0.92rem; color:#CBD5E1;'>Record: <b>{away_prof['record_str']}</b> • "
+        f"<span style='font-size:0.90rem; color:#CBD5E1;'>Record: <b>{away_prof['record_str']}</b> • "
         f"{away_prof['div_rank']}° {away_prof['division']} • Off #{away_prof['off_pts_rank']} / Def #{away_prof['def_pts_rank']}</span><br/>"
         if away_prof is not None
         else ""
     )
     hm_rec_badge = (
-        f"<span style='font-size:0.92rem; color:#CBD5E1;'>Record: <b>{home_prof['record_str']}</b> • "
+        f"<span style='font-size:0.90rem; color:#CBD5E1;'>Record: <b>{home_prof['record_str']}</b> • "
         f"{home_prof['div_rank']}° {home_prof['division']} • Off #{home_prof['off_pts_rank']} / Def #{home_prof['def_pts_rank']}</span><br/>"
         if home_prof is not None
         else ""
@@ -267,11 +306,11 @@ def _render_matchup_header(
         st.markdown(
             f"<div class='nfl-team-card' style='background: linear-gradient(135deg, {away_vis.primary_color}55, #0F172A77); "
             f"border-left: 6px solid {away_vis.accent_color}; padding: 15px; border-radius: 10px; text-align: center;'>"
-            f"<img src='{away_vis.logo_url}' width='78' style='margin-bottom:6px;'/><br/>"
-            f"<span class='nfl-team-title' style='font-size:1.30rem; font-weight:800; color:#F8FAFC;'>{away_vis.team_name}</span><br/>"
+            f"<img src='{away_vis.logo_url}' width='76' style='margin-bottom:6px;'/><br/>"
+            f"<span class='nfl-team-title' style='font-size:1.28rem; font-weight:800; color:#F8FAFC;'>{away_vis.team_name}</span><br/>"
             f"{aw_rec_badge}"
-            f"<span class='nfl-team-pts' style='font-size:2.25rem; font-weight:900; color:{away_vis.accent_color};'>{macro.away_mean_pts:.1f} pts</span><br/>"
-            f"<span style='font-size:1.0rem; color:#F1F5F9;'>Prob. Victoria: <b>{macro.away_win_prob * 100:.1f}%</b></span>"
+            f"<span class='nfl-team-pts' style='font-size:2.22rem; font-weight:900; color:{away_vis.accent_color};'>{macro.away_mean_pts:.1f} pts</span><br/>"
+            f"<span style='font-size:0.98rem; color:#F1F5F9;'>Prob. Victoria: <b>{macro.away_win_prob * 100:.1f}%</b> • Descanso: {env_alert.away_rest_days}d</span>"
             f"</div>",
             unsafe_allow_html=True,
         )
@@ -279,12 +318,12 @@ def _render_matchup_header(
     with col_mid:
         st.markdown(
             f"<div class='nfl-mid-card' style='padding: 14px; border-radius: 10px; text-align: center; border: 1px solid #47556988; background:#0F172A44;'>"
-            f"<span style='font-size:0.88rem; text-transform:uppercase; letter-spacing:1px; color:#94A3B8;'>"
+            f"<span style='font-size:0.86rem; text-transform:uppercase; letter-spacing:1px; color:#94A3B8;'>"
             f"Temporada {ctx.season} • Semana {ctx.week} • Corte Point-in-Time: Sem {ctx.as_of_week}</span><br/>"
-            f"<span style='font-size:1.65rem; font-weight:800; color:#F8FAFC;'>{away_vis.team_abbr} @ {home_vis.team_abbr}</span><br/>"
-            f"<span style='font-size:0.98rem; color:#E2E8F0;'>Favorito Linea: <b>{fav_txt}</b> | Total: <b>{ctx.market_total_line:.1f}</b></span><br/>"
-            f"<span style='font-size:0.92rem; color:#CBD5E1;'>{weather_txt}</span><br/>"
-            f"<span style='font-size:0.92rem; color:#CBD5E1;'>Simulaciones: <b>{macro.n_sims:,}</b> | Tiempo Extra (OT): <b>{macro.overtime_prob * 100:.1f}%</b></span>"
+            f"<span style='font-size:1.62rem; font-weight:800; color:#F8FAFC;'>{away_vis.team_abbr} @ {home_vis.team_abbr}</span><br/>"
+            f"<span style='font-size:0.96rem; color:#E2E8F0;'>Favorito Linea: <b>{fav_txt}</b> | Total: <b>{ctx.market_total_line:.1f}</b></span><br/>"
+            f"<span style='font-size:0.90rem; color:#CBD5E1;'>{weather_txt}</span><br/>"
+            f"<span style='font-size:0.90rem; color:#CBD5E1;'>Simulaciones: <b>{macro.n_sims:,}</b> | Tiempo Extra (OT): <b>{macro.overtime_prob * 100:.1f}%</b></span>"
             f"</div>",
             unsafe_allow_html=True,
         )
@@ -302,14 +341,141 @@ def _render_matchup_header(
         st.markdown(
             f"<div class='nfl-team-card' style='background: linear-gradient(225deg, {home_vis.primary_color}55, #0F172A77); "
             f"border-right: 6px solid {home_vis.accent_color}; padding: 15px; border-radius: 10px; text-align: center;'>"
-            f"<img src='{home_vis.logo_url}' width='78' style='margin-bottom:6px;'/><br/>"
-            f"<span class='nfl-team-title' style='font-size:1.30rem; font-weight:800; color:#F8FAFC;'>{home_vis.team_name}</span><br/>"
+            f"<img src='{home_vis.logo_url}' width='76' style='margin-bottom:6px;'/><br/>"
+            f"<span class='nfl-team-title' style='font-size:1.28rem; font-weight:800; color:#F8FAFC;'>{home_vis.team_name}</span><br/>"
             f"{hm_rec_badge}"
-            f"<span class='nfl-team-pts' style='font-size:2.25rem; font-weight:900; color:{home_vis.accent_color};'>{macro.home_mean_pts:.1f} pts</span><br/>"
-            f"<span style='font-size:1.0rem; color:#F1F5F9;'>Prob. Victoria: <b>{macro.home_win_prob * 100:.1f}%</b></span>"
+            f"<span class='nfl-team-pts' style='font-size:2.22rem; font-weight:900; color:{home_vis.accent_color};'>{macro.home_mean_pts:.1f} pts</span><br/>"
+            f"<span style='font-size:0.98rem; color:#F1F5F9;'>Prob. Victoria: <b>{macro.home_win_prob * 100:.1f}%</b> • Descanso: {env_alert.home_rest_days}d</span>"
             f"</div>",
             unsafe_allow_html=True,
         )
+
+    if env_alert.alert_badges:
+        pills_html = " ".join(
+            f"<span style='background:#F59E0B22; border:1px solid #F59E0B; color:#FDE68A; "
+            f"padding:3px 9px; border-radius:999px; font-size:0.84rem; font-weight:600; margin-right:6px;'>{b}</span>"
+            for b in env_alert.alert_badges
+        )
+        st.markdown(
+            f"<div style='margin-top:8px; margin-bottom:4px; padding:10px 14px; border-radius:10px; "
+            f"background:#1E293B88; border-left:4px solid #F59E0B;'>"
+            f"{pills_html}<br/><span style='font-size:0.88rem; color:#E2E8F0;'>{env_alert.tactical_implication}</span>"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+
+
+def _render_tactical_schemes_and_hidden_values_tab(
+    pbp: pl.DataFrame,
+    schedules: pl.DataFrame,
+    overall_df: pl.DataFrame,
+    fingerprints_df: pl.DataFrame,
+    has_extended_cols: bool,
+    opp_metrics: dict[str, dict[str, float]],
+    bundle: GameParameterBundle,
+    weekly_ctx: WeeklyModelContext,
+    away_vis: TeamVisualIdentity,
+    home_vis: TeamVisualIdentity,
+    env_alert: MatchupEnvironmentAlert,
+) -> None:
+    away_abbr = away_vis.team_abbr
+    home_abbr = home_vis.team_abbr
+    as_of_w = bundle.context.as_of_week
+
+    aw_fp_list = fingerprints_df.filter(pl.col("team_abbr") == away_abbr).to_dicts()
+    hm_fp_list = fingerprints_df.filter(pl.col("team_abbr") == home_abbr).to_dicts()
+    if not aw_fp_list or not hm_fp_list:
+        st.warning("No hay suficientes jugadas previas para perfilar los esquemas del partido.")
+        return
+
+    aw_fp = aw_fp_list[0]
+    hm_fp = hm_fp_list[0]
+
+    if not has_extended_cols:
+        st.caption(
+            "💡 Nota: pulsa **🔄 Actualizar datos y lesiones (nflverse)** una vez en la barra lateral para incorporar "
+            "las nuevas columnas de formacion (`% Shotgun`, `% No-Huddle` y `QB Hits`) al almacen Parquet."
+        )
+
+    st.markdown(
+        f"#### 1. Identidad de Esquema y Arquetipos de Juego (Point-in-Time <= Semana {as_of_w})"
+    )
+    ca, ch = st.columns(2)
+    for col_box, fp, vis in [(ca, aw_fp, away_vis), (ch, hm_fp, home_vis)]:
+        with col_box:
+            st.markdown(
+                f"<div style='border:2px solid {vis.accent_color}; border-radius:12px; padding:14px; background:#0F172A66;'>"
+                f"<img src='{vis.logo_url}' width='46' style='float:right;'/>"
+                f"<span style='font-size:1.18rem; font-weight:800; color:#F8FAFC;'>{vis.team_name}</span><br/>"
+                f"<span style='font-size:0.92rem; color:#38BDF8;'><b>Ataque:</b> {fp['off_archetype']}</span><br/>"
+                f"<span style='font-size:0.92rem; color:#34D399;'><b>Defensa:</b> {fp['def_archetype']}</span>"
+                f"<hr style='border-color:#334155; margin:8px 0;'/>"
+                f"<span style='font-size:0.86rem; color:#CBD5E1;'>"
+                f"• <b>Formacion / Ritmo:</b> Shotgun <b>{fp['off_shotgun_pct']}%</b> | No-Huddle <b>{fp['off_nohuddle_pct']}%</b> | Pase Neutro <b>{fp['off_neutral_pass_pct']}%</b><br/>"
+                f"• <b>Geometria Aerea:</b> aDOT <b>{fp['off_adot']}y</b> | %YAC <b>{fp['off_yac_share_pct']}%</b> | Pase Profundo (15+y) <b>{fp['off_deep_pass_pct']}%</b><br/>"
+                f"• <b>Trincheras y 4ta Op.:</b> Presion Def <b>{fp['def_pressure_forced_pct']}%</b> (#{fp['def_press_rk']}) | Stuff Def <b>{fp['def_stuff_forced_pct']}%</b> | Coach 4ta Go <b>{fp['coach_4th_go_pct']}%</b>"
+                f"</span></div>",
+                unsafe_allow_html=True,
+            )
+
+    st.plotly_chart(
+        build_tactical_matchup_heatmap(aw_fp, hm_fp, away_abbr, home_abbr),
+        use_container_width=True,
+        config=PLOTLY_CLEAN_CONFIG,
+    )
+
+    def_mods_for_away = estimate_defensive_and_weather_modifiers(
+        pbp_pit=weekly_ctx.pbp_ready,
+        opponent_abbr=home_abbr,
+        context=bundle.context,
+        weekly_ctx=weekly_ctx,
+    )
+    def_mods_for_home = estimate_defensive_and_weather_modifiers(
+        pbp_pit=weekly_ctx.pbp_ready,
+        opponent_abbr=away_abbr,
+        context=bundle.context,
+        weekly_ctx=weekly_ctx,
+    )
+
+    st.markdown("#### 2. Radar de Valores Ocultos (Brecha de Rol WOPR / Air Yards / YAC + Calce de Esquema)")
+    hidden_rows = detect_hidden_value_players(
+        overall_df=overall_df,
+        opp_metrics=opp_metrics,
+        fingerprints_df=fingerprints_df,
+        def_mods_by_off_team={away_abbr: def_mods_for_away, home_abbr: def_mods_for_home},
+        away_abbr=away_abbr,
+        home_abbr=home_abbr,
+    )
+    if not hidden_rows:
+        st.info("No se detectaron asimetrias marcadas de valor oculto fuera de los titulares habituales.")
+    else:
+        clean_hidden = [{k: v for k, v in r.items() if k != "gsis_id"} for r in hidden_rows]
+        st.dataframe(clean_hidden, hide_index=True, use_container_width=True)
+        st.caption(
+            "💡 **WOPR (`Weighted Opportunity Rating` = `1.5 × Cuota Targets + 0.7 × Cuota Air Yards`):** valores `>= 0.50` "
+            "indican rol de receptor Alfa; cuando `U4 Yds/J` esta por debajo de su WOPR y el esquema rival es vulnerable, senala regresion positiva."
+        )
+
+    st.markdown("#### 3. Antecedentes Estructurales: Top 3 'Partidos Gemelos' (Point-in-Time)")
+    twins = find_historical_twin_games(
+        pbp=pbp,
+        schedules=schedules,
+        fingerprints_df=fingerprints_df,
+        target_game_id=bundle.context.game_id,
+        target_season=bundle.context.season,
+        as_of_week=as_of_w,
+        away_abbr=away_abbr,
+        home_abbr=home_abbr,
+        target_spread=bundle.context.nflverse_spread_line,
+        target_total=bundle.context.market_total_line,
+        target_is_dome=bundle.context.is_dome,
+        top_k=3,
+    )
+    if not twins:
+        st.info("Aun no hay suficientes partidos previos finalizados en el almacen para buscar gemelos tacticos.")
+    else:
+        st.dataframe(twins, hide_index=True, use_container_width=True)
+        _ = env_alert
 
 
 def _render_teams_and_standings_tab(
@@ -372,7 +538,7 @@ def _render_teams_and_standings_tab(
         st.plotly_chart(
             build_team_unit_strength_chart(aw_r, hm_r, away_vis, home_vis),
             use_container_width=True,
-                config=PLOTLY_CLEAN_CONFIG,
+            config=PLOTLY_CLEAN_CONFIG,
         )
 
     with tb_col:
@@ -446,15 +612,11 @@ def _render_teams_and_standings_tab(
             },
         ]
         st.dataframe(comp_rows, hide_index=True, use_container_width=True)
-        st.caption(
-            "💡 **Lectura del Embudo Defensivo (`> 1.00x`):** indica que esa defensa concede mas yardas por recepcion "
-            "que el promedio NFL a esa posicion especifica."
-        )
 
     st.plotly_chart(
         build_league_power_quadrant_chart(league_df, away_abbr, home_abbr, away_vis, home_vis),
         use_container_width=True,
-                config=PLOTLY_CLEAN_CONFIG,
+        config=PLOTLY_CLEAN_CONFIG,
     )
 
     st.markdown("#### Clasificacion Oficial y Rankings Completos de las 32 Franquicias NFL")
@@ -469,7 +631,7 @@ def _render_teams_and_standings_tab(
                 f"Divisiones del Partido ({aw_r['division']} & {hm_r['division']})",
             ],
             horizontal=True,
-            key=f"tab5_scope_{bundle.context.game_id}",
+            key=f"tab6_scope_{bundle.context.game_id}",
         )
     with fc2:
         sort_choice = st.selectbox(
@@ -483,7 +645,7 @@ def _render_teams_and_standings_tab(
                 ("def_yds_rank", "Mejor Defensiva en Yardas (#1 a #32)"),
             ],
             format_func=lambda x: x[1],
-            key=f"tab5_sort_{bundle.context.game_id}",
+            key=f"tab6_sort_{bundle.context.game_id}",
         )
 
     sub_lg = league_df
@@ -533,10 +695,13 @@ def _render_teams_and_standings_tab(
 
 def _render_walk_forward_audit_tab() -> None:
     eval_dir = Path("data") / "evaluations"
-    json_files = sorted(eval_dir.glob("*.json"), reverse=True) if eval_dir.exists() else []
+    json_files = sorted(
+        [p for p in eval_dir.glob("*.json") if "forensic_partial" not in p.name],
+        reverse=True,
+    ) if eval_dir.exists() else []
     if not json_files:
         st.info(
-            "Aun no hay reportes JSON guardados en `data/evaluations/`. "
+            "Aun no hay reportes JSON Walk-Forward guardados en `data/evaluations/`. "
             "Ejecuta `python evaluar_walk_forward.py --start-week 10 --end-week 15 --save-baseline` para poblar esta vista."
         )
         return
@@ -591,10 +756,6 @@ def _render_walk_forward_audit_tab() -> None:
 
 
 def _enforce_optional_cloud_password() -> None:
-    """
-    Solicita clave si APP_PASSWORD esta definida en Streamlit Secrets o en variables de entorno.
-    En PC local (sin APP_PASSWORD configurada) entra directo sin pedir nada.
-    """
     import hmac
     import os
 
@@ -625,16 +786,9 @@ def _enforce_optional_cloud_password() -> None:
 
 
 def _inject_responsive_mobile_and_chart_css() -> None:
-    """
-    Estilos responsivos para celular y escritorio:
-    - Oculta botones flotantes de Plotly y de pantalla completa de Streamlit sobre las graficas.
-    - Habilita scroll tactil natural + expandir con dos dedos (pinch-to-zoom) en telefono.
-    - Adapta pestañas en carrusel tactil deslizable, margenes compactos y tipografia fluida en movil.
-    """
     st.markdown(
         """
         <style>
-        /* 1. Ocultar todos los botones superpuestos en graficas (Plotly modebar + Streamlit fullscreen) */
         .modebar, .modebar-container,
         [data-testid="StyledFullScreenButton"],
         [data-testid="stElementToolbar"],
@@ -642,23 +796,19 @@ def _inject_responsive_mobile_and_chart_css() -> None:
             display: none !important;
             visibility: hidden !important;
         }
-
-        /* 2. Permitir scroll vertical suave y zoom pellizcando (pinch-zoom) en pantallas tactiles */
         .js-plotly-plot,
         .js-plotly-plot .plot-container,
         .js-plotly-plot .svg-container,
         .js-plotly-plot .nsewdrag {
             touch-action: pan-x pan-y pinch-zoom !important;
         }
-
-        /* 3. Pestañas deslizables horizontalmente tipo app movil con excelente contraste */
         div[data-testid="stTabs"] [data-baseweb="tab-list"] {
             overflow-x: auto !important;
             overflow-y: hidden !important;
             flex-wrap: nowrap !important;
             -webkit-overflow-scrolling: touch !important;
             scrollbar-width: none !important;
-            gap: 0.45rem !important;
+            gap: 0.42rem !important;
             padding-bottom: 4px !important;
         }
         div[data-testid="stTabs"] [data-baseweb="tab-list"]::-webkit-scrollbar {
@@ -666,22 +816,18 @@ def _inject_responsive_mobile_and_chart_css() -> None:
         }
         div[data-testid="stTabs"] button[data-baseweb="tab"] {
             white-space: nowrap !important;
-            padding: 0.55rem 0.90rem !important;
+            padding: 0.52rem 0.85rem !important;
             border-radius: 8px 8px 0 0 !important;
-            font-size: 0.95rem !important;
+            font-size: 0.93rem !important;
             font-weight: 600 !important;
         }
-
-        /* 4. Tarjetas KPI legibles sin truncar cifras */
         [data-testid="stMetricValue"] {
-            font-size: clamp(1.25rem, 3.8vw, 1.75rem) !important;
+            font-size: clamp(1.22rem, 3.6vw, 1.72rem) !important;
             line-height: 1.2 !important;
         }
         [data-testid="stMetricLabel"] {
-            font-size: clamp(0.82rem, 2.5vw, 0.95rem) !important;
+            font-size: clamp(0.80rem, 2.4vw, 0.94rem) !important;
         }
-
-        /* 5. Adaptacion especifica para celulares y tablets verticales (<= 768px) */
         @media (max-width: 768px) {
             .block-container {
                 padding-left: 0.65rem !important;
@@ -694,7 +840,7 @@ def _inject_responsive_mobile_and_chart_css() -> None:
                 margin-bottom: 8px !important;
             }
             .nfl-team-card img {
-                width: 58px !important;
+                width: 56px !important;
             }
             .nfl-team-title {
                 font-size: 1.12rem !important;
@@ -714,8 +860,8 @@ def _inject_responsive_mobile_and_chart_css() -> None:
                 min-width: 92px !important;
             }
             div[data-testid="stTabs"] button[data-baseweb="tab"] {
-                padding: 0.48rem 0.72rem !important;
-                font-size: 0.86rem !important;
+                padding: 0.46rem 0.68rem !important;
+                font-size: 0.85rem !important;
             }
         }
         </style>
@@ -741,7 +887,7 @@ def main() -> None:
     with st.sidebar:
         st.markdown("## 🏈 Panel de Control NFL")
         if st.button("🔄 Actualizar datos y lesiones (nflverse)", use_container_width=True):
-            with st.spinner("Sincronizando tablas Parquet, logos y reporte de lesiones desde nflverse..."):
+            with st.spinner("Sincronizando tablas Parquet, columnas tacticas y lesiones desde nflverse..."):
                 sync_canonical_store(seasons=[2025, 2026], base_data_dir=Path("data"))
                 st.session_state["refresh_token"] = tok + 1
                 st.rerun()
@@ -786,7 +932,7 @@ def main() -> None:
             pbp.filter(pl.col("season") == sel_season).select(pl.col("week").max().alias("m")).to_dicts()[0]["m"]
         )
         as_of_w = min(sel_week - 1, max_pbp_w)
-        st.info(f"🔒 Candado Point-in-Time: entrena y clasifica solo hasta **Temporada {as_of_s}, Semana {as_of_w}**.")
+        st.info(f"🔒 Candado Point-in-Time: entrena y perfila esquemas solo hasta **Temporada {as_of_s}, Semana {as_of_w}**.")
 
         weekly_ctx = get_cached_weekly_context(as_of_s, as_of_w, tok)
 
@@ -891,7 +1037,24 @@ def main() -> None:
     home_vis = team_catalog[home_abbr]
     away_vis = team_catalog[away_abbr]
 
+    env_alert = inspect_matchup_environment(
+        sched_row=sched_row,
+        is_dome=bundle.context.is_dome,
+        wind_mph=bundle.context.wind_mph,
+        temp_f=bundle.context.temp_f,
+    )
+
     league_profiles_df = get_cached_league_profiles(as_of_s, as_of_w, tok)
+    fingerprints_df, has_ext_cols = get_cached_tactical_fingerprints(as_of_s, as_of_w, tok)
+    opp_metrics = compute_player_opportunity_metrics(
+        pbp=pbp,
+        season=as_of_s,
+        as_of_week=as_of_w,
+        away_abbr=away_abbr,
+        home_abbr=home_abbr,
+        window_weeks=4,
+    )
+
     aw_p_list = league_profiles_df.filter(pl.col("team_abbr") == away_abbr).to_dicts()
     hm_p_list = league_profiles_df.filter(pl.col("team_abbr") == home_abbr).to_dicts()
 
@@ -901,6 +1064,7 @@ def main() -> None:
         away_vis,
         home_vis,
         sched_row,
+        env_alert=env_alert,
         away_prof=aw_p_list[0] if aw_p_list else None,
         home_prof=hm_p_list[0] if hm_p_list else None,
     )
@@ -909,18 +1073,19 @@ def main() -> None:
     overall_df = summarize_players_overall(sim_out.ledger)
     by_scen_df = summarize_players_by_scenario(sim_out.ledger)
 
-    tab_macro, tab_rosters, tab_player, tab_compare, tab_teams, tab_audit = st.tabs([
-        "📊 1. Escenarios y Panorama Macro",
-        "📋 2. Plantillas, Fotos y Tablas",
-        "🎯 3. Jugador: Escenarios y Ultimos 5",
-        "⚔️ 4. Comparador Cara a Cara / Lesiones",
-        "🏟️ 5. Equipos, Rankings y Clasificacion NFL",
-        "🛡️ 6. Auditoria Walk-Forward (Capa 5)",
+    tab_macro, tab_rosters, tab_player, tab_compare, tab_tactical, tab_teams, tab_audit = st.tabs([
+        "📊 1. Escenarios y Macro",
+        "📋 2. Plantillas + WOPR",
+        "🎯 3. Jugador: Cascada y U5",
+        "⚔️ 4. Cara a Cara / Lesiones",
+        "🧠 5. Esquemas y Valores Ocultos",
+        "🏟️ 6. Rankings y Clasificacion",
+        "🛡️ 7. Auditoria (Capa 5)",
     ])
 
     with tab_macro:
         st.plotly_chart(build_scenario_probability_bar(macro, home_vis, away_vis), use_container_width=True, config=PLOTLY_CLEAN_CONFIG)
-        c_left, c_right = st.columns([6.2, 3.8])
+        c_left, c_right = st.columns([6.3, 3.7])
         with c_left:
             st.plotly_chart(
                 build_team_volume_comparison_chart(overall_df, home_vis, away_vis, top_n_per_team=5),
@@ -995,23 +1160,27 @@ def main() -> None:
 
         skill_df = filt_ov.filter(pl.col("position") != "QB").sort("scrim_yds_p50", descending=True)
         if not skill_df.is_empty():
-            st.markdown("#### Receptores y Corredores (`RB / WR / TE`)")
+            st.markdown("#### Receptores y Corredores (`RB / WR / TE` + Metricas de Valor Oculto U4)")
             sk_rows: list[dict[str, Any]] = []
             for r in skill_df.to_dicts():
+                gid_s = str(r["gsis_id"])
                 tm = str(r["team_abbr"])
                 vis = home_vis if tm == home_abbr else away_vis
+                om = opp_metrics.get(gid_s, {})
                 sk_rows.append({
-                    "Foto": resolve_player_photo(str(r["gsis_id"]), str(r["full_name"]), vis, headshot_lookup),
+                    "Foto": resolve_player_photo(gid_s, str(r["full_name"]), vis, headshot_lookup),
                     "Logo": vis.logo_url,
                     "Jugador": str(r["full_name"]),
                     "Equipo": tm,
                     "Pos": str(r["position"]),
                     "Tgt / Rec": f"{float(r['tgt_mean']):.1f} / {float(r['rec_mean']):.1f}",
-                    "Rec P10/P50/P90": f"{float(r['rec_yds_p10']):.0f} / {float(r['rec_yds_p50']):.0f} / {float(r['rec_yds_p90']):.0f}",
                     "Carries": float(r["car_mean"]),
-                    "Rush P10/P50/P90": f"{float(r['rush_yds_p10']):.0f} / {float(r['rush_yds_p50']):.0f} / {float(r['rush_yds_p90']):.0f}",
                     "Total P10/P50/P90": f"{float(r['scrim_yds_p10']):.0f} / {float(r['scrim_yds_p50']):.0f} / {float(r['scrim_yds_p90']):.0f}",
                     "Total Yds P50": float(r["scrim_yds_p50"]),
+                    "WOPR (U4)": safe_float(om.get("wopr")),
+                    "%AirYds": f"{safe_float(om.get('air_share_pct')):.0f}%",
+                    "aDOT / YAC": f"{safe_float(om.get('adot')):.1f}y / {safe_float(om.get('yac_per_rec')):.1f}y",
+                    "GZ <=10y": f"{safe_float(om.get('gz_share_pct')):.0f}%",
                     "Prob 1+ TD": float(r["anytime_td_pct"]),
                 })
             st.dataframe(
@@ -1020,6 +1189,7 @@ def main() -> None:
                     "Foto": st.column_config.ImageColumn("Foto", width="small"),
                     "Logo": st.column_config.ImageColumn("Club", width="small"),
                     "Total Yds P50": st.column_config.NumberColumn("Total P50", format="%.0f yds"),
+                    "WOPR (U4)": st.column_config.NumberColumn("WOPR", format="%.2f"),
                     "Prob 1+ TD": st.column_config.ProgressColumn(
                         "Prob. 1+ TD",
                         format="%.1f%%",
@@ -1043,12 +1213,15 @@ def main() -> None:
     p_selector_map = {
         f"{r['full_name']} ({r['team_abbr']} - {r['position']})": r for r in ov_dicts
     }
+    bundle_players_by_id: dict[str, PlayerParameterProfile] = {
+        p.gsis_id: p for p in (list(bundle.away.players) + list(bundle.home.players))
+    }
 
     with tab_player:
         sel_c1, sel_c2 = st.columns([6, 4])
         with sel_c1:
             chosen_lbl = st.selectbox(
-                "Selecciona un Jugador para analizar Escenarios y Ultimos 5 Juegos",
+                "Selecciona un Jugador para analizar Escenarios, Cascada y Ultimos 5 Juegos",
                 list(p_selector_map.keys()),
                 key=f"tab3_player_{sel_game_id}",
             )
@@ -1099,26 +1272,32 @@ def main() -> None:
         rec_vals = [float(g.get(sel_m_col, 0.0)) for g in recent5]
         avg_last5 = float(np.mean(rec_vals)) if rec_vals else 0.0
         hits_p50 = sum(1 for v in rec_vals if v >= proj_p50)
+        p_om = opp_metrics.get(p_gid, {})
 
-        # Banda superior con Ficha Fotografica + 4 KPIs ejecutivos de lectura rapida
         hdr_card, kpi_box = st.columns([3.4, 6.6])
         with hdr_card:
+            role_sub_line = (
+                f"WOPR: <b>{safe_float(p_om.get('wopr')):.2f}</b> • AirYds: <b>{safe_float(p_om.get('air_share_pct')):.0f}%</b> • GZ: <b>{safe_float(p_om.get('gz_share_pct')):.0f}%</b>"
+                if p_pos != "QB"
+                else f"Att Media: <b>{float(p_info['pass_att_mean']):.1f}</b> • Rush P50: <b>{float(p_info['rush_yds_p50']):.0f}y</b>"
+            )
             st.markdown(
                 f"<div style='border: 2px solid {p_vis.accent_color}; border-radius: 12px; padding: 12px 16px; "
                 f"display:flex; align-items:center; gap:14px; background:#0F172A66;'>"
-                f"<img src='{photo_url}' width='84' style='border-radius:50%; border:3px solid {p_vis.accent_color};'/>"
+                f"<img src='{photo_url}' width='82' style='border-radius:50%; border:3px solid {p_vis.accent_color};'/>"
                 f"<div style='flex:1;'>"
-                f"<span style='font-size:1.22rem; font-weight:800; color:#F8FAFC;'>{p_info['full_name']}</span><br/>"
-                f"<span style='font-size:0.95rem; color:#CBD5E1;'>{p_vis.team_name} • <b>{p_pos}</b></span>"
+                f"<span style='font-size:1.20rem; font-weight:800; color:#F8FAFC;'>{p_info['full_name']}</span><br/>"
+                f"<span style='font-size:0.92rem; color:#CBD5E1;'>{p_vis.team_name} • <b>{p_pos}</b></span><br/>"
+                f"<span style='font-size:0.82rem; color:#38BDF8;'>{role_sub_line}</span>"
                 f"</div>"
-                f"<img src='{p_vis.logo_url}' width='42'/>"
+                f"<img src='{p_vis.logo_url}' width='40'/>"
                 f"</div>",
                 unsafe_allow_html=True,
             )
         with kpi_box:
             kc1, kc2, kc3, kc4 = st.columns(4)
             kc1.metric(
-                f"Mediana Hoy (P50)",
+                "Mediana Hoy (P50)",
                 f"{proj_p50:.1f}",
                 f"Rango P10-P90: {proj_p10:.0f} – {proj_p90:.0f}",
             )
@@ -1135,8 +1314,29 @@ def main() -> None:
             kc4.metric(
                 "Probabilidad 1+ TD",
                 f"{float(p_info['anytime_td_pct']):.1f}%" if p_pos != "QB" else f"{float(p_info['pass_tds_mean']):.2f} Pass TD",
-                "Acarreo / Recepcion" if p_pos != "QB" else f"Rush P50: {float(p_info['rush_yds_p50']):.0f}y",
+                f"Explosividad U4: {safe_float(p_om.get('exp_rate_pct')):.0f}%" if p_pos != "QB" else f"Rush P50: {float(p_info['rush_yds_p50']):.0f}y",
             )
+
+        # Lookup de volumen esperado por escenario para imprimirlo directo en el eje Y
+        p_sc_rows = by_scen_df.filter(pl.col("gsis_id") == p_gid).to_dicts()
+        scen_vol_lookup: dict[str, str] = {}
+        tied_p50_metric = proj_p50
+        for sr in p_sc_rows:
+            bkt_s = str(sr["scenario_bucket"])
+            scen_vol_lookup[bkt_s] = (
+                f"{float(sr['pass_att_mean']):.0f}att"
+                if p_pos == "QB"
+                else f"{float(sr['car_mean']) + float(sr['tgt_mean']):.1f}op"
+            )
+            if bkt_s == ScoreRegime.TIED.value:
+                if sel_m_col == "passing_yards":
+                    tied_p50_metric = float(sr["pass_yds_p50"])
+                elif sel_m_col == "scrimmage_yards":
+                    tied_p50_metric = float(sr["scrim_yds_p50"])
+                elif sel_m_col == "receiving_yards":
+                    tied_p50_metric = float(sr["rec_yds_p50"])
+                elif sel_m_col == "rushing_yards":
+                    tied_p50_metric = float(sr["rush_yds_p50"])
 
         g_left, g_right = st.columns([5.3, 4.7])
         with g_left:
@@ -1149,6 +1349,7 @@ def main() -> None:
                     metric_label=sel_m_lbl,
                     team_scen_probs=p_scen_probs,
                     overall_p50=proj_p50,
+                    scen_volume_lookup=scen_vol_lookup,
                 ),
                 use_container_width=True,
                 config=PLOTLY_CLEAN_CONFIG,
@@ -1167,6 +1368,37 @@ def main() -> None:
                 use_container_width=True,
                 config=PLOTLY_CLEAN_CONFIG,
             )
+
+        # Grafica Waterfall explicativa: ¿Por que el modelo proyecta esto?
+        opp_for_p = home_abbr if p_tm == away_abbr else away_abbr
+        p_def_mods = estimate_defensive_and_weather_modifiers(
+            pbp_pit=weekly_ctx.pbp_ready,
+            opponent_abbr=opp_for_p,
+            context=bundle.context,
+            weekly_ctx=weekly_ctx,
+        )
+        wf_break = compute_player_projection_waterfall(
+            player_profile=bundle_players_by_id.get(p_gid),
+            def_mods=p_def_mods,
+            recent_avg=avg_last5,
+            has_recent_games=bool(recent5),
+            tied_scen_p50=tied_p50_metric,
+            overall_p50=proj_p50,
+            metric_col=sel_m_col,
+        )
+        st.plotly_chart(
+            build_player_projection_waterfall_chart(
+                steps_labels=wf_break.steps_labels,
+                steps_values=wf_break.steps_values,
+                steps_measures=wf_break.steps_measures,
+                full_name=str(p_info["full_name"]),
+                metric_label=sel_m_lbl,
+                target_p50=round(proj_p50, 1),
+            ),
+            use_container_width=True,
+            config=PLOTLY_CLEAN_CONFIG,
+        )
+        st.caption(f"🧠 **Lectura del Puente de Proyeccion:** {wf_break.narrative_summary}")
 
         t_left, t_right = st.columns([6.0, 4.0])
         with t_left:
@@ -1208,7 +1440,6 @@ def main() -> None:
 
         with t_right:
             st.markdown("#### Desglose Proyectado en los 5 Escenarios")
-            p_sc_rows = by_scen_df.filter(pl.col("gsis_id") == p_gid).to_dicts()
             mini_table: list[dict[str, Any]] = []
             for sr in p_sc_rows:
                 reg_enum = ScoreRegime(str(sr["scenario_bucket"]))
@@ -1311,8 +1542,8 @@ def main() -> None:
                 ph_a = resolve_player_photo(str(pa["gsis_id"]), str(pa["full_name"]), vis_a, headshot_lookup)
                 st.markdown(
                     f"<div style='text-align:center; padding:12px; border:2px solid {vis_a.accent_color}; border-radius:10px; background:#0F172A55;'>"
-                    f"<img src='{ph_a}' width='85' style='border-radius:50%;'/><br/>"
-                    f"<span style='font-size:1.1rem; font-weight:800;'>{pa['full_name']}</span> ({pa['team_abbr']} - {pa['position']})<br/>"
+                    f"<img src='{ph_a}' width='82' style='border-radius:50%;'/><br/>"
+                    f"<span style='font-size:1.08rem; font-weight:800;'>{pa['full_name']}</span> ({pa['team_abbr']} - {pa['position']})<br/>"
                     f"P10 / P50 / P90: <b>{np.quantile(arr_a, 0.10):.0f} / {np.quantile(arr_a, 0.50):.0f} / {np.quantile(arr_a, 0.90):.0f}</b>"
                     f"</div>",
                     unsafe_allow_html=True,
@@ -1326,26 +1557,50 @@ def main() -> None:
                 ph_b = resolve_player_photo(str(pb["gsis_id"]), str(pb["full_name"]), vis_b, headshot_lookup)
                 st.markdown(
                     f"<div style='text-align:center; padding:12px; border:2px solid {vis_b.accent_color}; border-radius:10px; background:#0F172A55;'>"
-                    f"<img src='{ph_b}' width='85' style='border-radius:50%;'/><br/>"
-                    f"<span style='font-size:1.1rem; font-weight:800;'>{pb['full_name']}</span> ({pb['team_abbr']} - {pb['position']})<br/>"
+                    f"<img src='{ph_b}' width='82' style='border-radius:50%;'/><br/>"
+                    f"<span style='font-size:1.08rem; font-weight:800;'>{pb['full_name']}</span> ({pb['team_abbr']} - {pb['position']})<br/>"
                     f"P10 / P50 / P90: <b>{np.quantile(arr_b, 0.10):.0f} / {np.quantile(arr_b, 0.50):.0f} / {np.quantile(arr_b, 0.90):.0f}</b>"
                     f"</div>",
                     unsafe_allow_html=True,
                 )
 
-            st.plotly_chart(
-                build_head_to_head_distribution_chart(
-                    samples_a=arr_a,
-                    label_a=f"{pa['full_name']} ({pa['team_abbr']})",
-                    color_a=vis_a.accent_color,
-                    samples_b=arr_b,
-                    label_b=f"{pb['full_name']} ({pb['team_abbr']})",
-                    color_b=vis_b.accent_color,
-                    metric_label=h2h_lbl,
-                ),
-                use_container_width=True,
-                config=PLOTLY_CLEAN_CONFIG,
+            chart_view_h2h = st.radio(
+                "Tipo de Grafica Cara a Cara",
+                options=[
+                    "📈 Curva de Probabilidad de Superar X — P(Valor >= X) [Recomendada]",
+                    "📊 Histograma Superpuesto de Distribucion",
+                ],
+                horizontal=True,
+                key=f"tab4_view_{sel_game_id}",
             )
+            if chart_view_h2h.startswith("📈"):
+                st.plotly_chart(
+                    build_head_to_head_exceedance_chart(
+                        samples_a=arr_a,
+                        label_a=f"{pa['full_name']} ({pa['team_abbr']})",
+                        color_a=vis_a.accent_color,
+                        samples_b=arr_b,
+                        label_b=f"{pb['full_name']} ({pb['team_abbr']})",
+                        color_b=vis_b.accent_color,
+                        metric_label=h2h_lbl,
+                    ),
+                    use_container_width=True,
+                    config=PLOTLY_CLEAN_CONFIG,
+                )
+            else:
+                st.plotly_chart(
+                    build_head_to_head_distribution_chart(
+                        samples_a=arr_a,
+                        label_a=f"{pa['full_name']} ({pa['team_abbr']})",
+                        color_a=vis_a.accent_color,
+                        samples_b=arr_b,
+                        label_b=f"{pb['full_name']} ({pb['team_abbr']})",
+                        color_b=vis_b.accent_color,
+                        metric_label=h2h_lbl,
+                    ),
+                    use_container_width=True,
+                    config=PLOTLY_CLEAN_CONFIG,
+                )
         else:
             if all_inj_entries:
                 st.markdown("#### Reporte Oficial de Lesiones NFL Detectado (`injuries.parquet`)")
@@ -1403,6 +1658,21 @@ def main() -> None:
                 )
                 st.markdown("#### Mayor Beneficio / Impacto por Redistribucion de Oportunidad")
                 st.dataframe(diff_df.to_pandas(), hide_index=True, use_container_width=True)
+
+    with tab_tactical:
+        _render_tactical_schemes_and_hidden_values_tab(
+            pbp=pbp,
+            schedules=schedules,
+            overall_df=overall_df,
+            fingerprints_df=fingerprints_df,
+            has_extended_cols=has_ext_cols,
+            opp_metrics=opp_metrics,
+            bundle=bundle,
+            weekly_ctx=weekly_ctx,
+            away_vis=away_vis,
+            home_vis=home_vis,
+            env_alert=env_alert,
+        )
 
     with tab_teams:
         _render_teams_and_standings_tab(
