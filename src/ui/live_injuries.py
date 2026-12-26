@@ -393,7 +393,7 @@ def build_unified_game_injury_report(
     if not rosters_df.is_empty() and {"season", "week", "team", "status"}.issubset(set(rosters_df.columns)):
         r_wk_pool = rosters_df.filter((pl.col("season") == season) & (pl.col("week") <= week))
         if not r_wk_pool.is_empty():
-            target_r_wk = int(r_wk_pool["week"].max())  # type: ignore[arg-type]
+            target_r_wk = int(r_wk_pool.select(pl.col("week").max().alias("m")).to_dicts()[0]["m"])
             r_cut = r_wk_pool.filter(pl.col("week") == target_r_wk)
             added_roster_ir = False
             for r in r_cut.to_dicts():
@@ -478,26 +478,40 @@ def build_sim_overrides_from_unified(
 ) -> dict[str, AvailabilityOverride]:
     """
     Convierte unicamente las entradas con `gsis_id` perteneciente al motor (`QB` + `Skill`)
-    en `AvailabilityOverride` para Monte Carlo, reutilizando las reglas calibradas de `injury_report.py`.
+    en `AvailabilityOverride` para Monte Carlo, delegando a `extract_game_injury_report`
+    y `build_auto_injury_overrides` para preservar exactamente `suggested_override`.
     """
-    compat: list[InjuryReportEntry] = []
-    for ue in entries:
-        if not ue.gsis_id or ue.gsis_id not in tracked_sim_ids:
-            continue
-        st_for_engine = "Out" if ue.report_status in {"Out", "IR", "PUP", "NFI", "Suspended"} else ue.report_status
-        compat.append(
-            InjuryReportEntry(
-                gsis_id=ue.gsis_id,
-                full_name=ue.full_name,
-                team_abbr=ue.team_abbr,
-                position=ue.position,
-                report_status=st_for_engine,
-                practice_status=ue.practice_status,
-                primary_injury=ue.primary_injury,
-                summary_note=ue.summary_note,
+    filtered = [ue for ue in entries if ue.gsis_id and (ue.gsis_id in tracked_sim_ids)]
+    if not filtered:
+        return {}
+
+    syn_df = pl.DataFrame({
+        "season": [1] * len(filtered),
+        "week": [1] * len(filtered),
+        "team": [ue.team_abbr for ue in filtered],
+        "gsis_id": [ue.gsis_id for ue in filtered],
+        "full_name": [ue.full_name for ue in filtered],
+        "position": [ue.position for ue in filtered],
+        "report_status": [
+            "Out" if ue.report_status in {"Out", "IR", "PUP", "NFI", "Suspended"} else ue.report_status
+            for ue in filtered
+        ],
+        "practice_status": [ue.practice_status for ue in filtered],
+        "report_primary_injury": [ue.primary_injury for ue in filtered],
+    })
+
+    compat_entries: list[InjuryReportEntry] = []
+    for tm in sorted({ue.team_abbr for ue in filtered}):
+        compat_entries.extend(
+            extract_game_injury_report(
+                injuries_df=syn_df,
+                season=1,
+                week=1,
+                home_team=tm,
+                away_team=tm,
             )
         )
-    return build_auto_injury_overrides(compat, include_questionable=include_questionable)
+    return build_auto_injury_overrides(compat_entries, include_questionable=include_questionable)
 
 
 def summarize_trench_and_defense_casualties(
