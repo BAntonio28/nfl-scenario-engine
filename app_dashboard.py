@@ -92,6 +92,12 @@ from ui.team_player_history import (
     compute_league_team_profiles,
     extract_player_last_n_games,
 )
+from ui.live_injuries import (
+    UnifiedInjuryEntry,
+    build_sim_overrides_from_unified,
+    build_unified_game_injury_report,
+    summarize_trench_and_defense_casualties,
+)
 from ui.visual_assets import (
     TeamVisualIdentity,
     build_player_headshot_lookup,
@@ -152,7 +158,7 @@ def load_canonical_tables(refresh_token: int) -> dict[str, pl.DataFrame]:
     schedules = pl.read_parquet(c_dir / "schedules.parquet")
     rosters_raw = pl.read_parquet(c_dir / "rosters_weekly.parquet")
     r_cols = [c for c in ROSTER_SLIM_COLS if c in rosters_raw.columns]
-    extra_r = [c for c in ("headshot", "headshot_url") if c in rosters_raw.columns]
+    extra_r = [c for c in ("headshot", "headshot_url", "status") if c in rosters_raw.columns]
     rosters = rosters_raw.select(r_cols + extra_r)
 
     snaps_raw = pl.read_parquet(c_dir / "snap_counts.parquet")
@@ -977,37 +983,52 @@ def main() -> None:
         tracked_skill_ids = {
             p.gsis_id for p in (list(base_bundle_preview.away.players) + list(base_bundle_preview.home.players))
         }
+        for _qb_cand in (
+            getattr(base_bundle_preview.away, 'qb', None),
+            getattr(base_bundle_preview.home, 'qb', None),
+        ):
+            _qb_id = str(getattr(_qb_cand, 'gsis_id', '') or '')
+            if _qb_id:
+                tracked_skill_ids.add(_qb_id)
 
-        all_inj_entries: list[InjuryReportEntry] = [
-            e
-            for e in extract_game_injury_report(
-                injuries_df=tables["injuries"],
-                season=sel_season,
-                week=sel_week,
-                home_team=sel_home_norm,
-                away_team=sel_away_norm,
-            )
-            if e.gsis_id in tracked_skill_ids
-        ]
+        all_inj_entries, inj_source_label = build_unified_game_injury_report(
+            injuries_df=tables["injuries"],
+            rosters_df=tables["rosters"],
+            players_df=tables["players"],
+            season=sel_season,
+            week=sel_week,
+            home_team=sel_home_norm,
+            away_team=sel_away_norm,
+            tracked_sim_ids=tracked_skill_ids,
+            allow_live_feed=is_upcoming_game,
+        )
+        sim_inj_count = sum(1 for e in all_inj_entries if e.gsis_id in tracked_skill_ids)
 
         st.markdown("---")
         st.markdown("### 🩺 Lesiones Oficiales y Playoffs")
+        st.caption(f"Fuentes activas: **{inj_source_label}**")
         use_official_injuries = st.checkbox(
-            f"Aplicar reporte oficial NFL ({len(all_inj_entries)} detectados)",
+            f"Aplicar reporte NFL ({len(all_inj_entries)} totales | {sim_inj_count} en Sim)",
             value=is_upcoming_game and (len(all_inj_entries) > 0),
-            help="Traduce automaticamente Out, Doubtful y Questionable (DNP/Limited) desde injuries.parquet.",
+            help="Une nflverse + Reservas IR/PUP + ESPN Live (en juegos PROX) para todas las posiciones.",
         )
         auto_inj_overrides = (
-            build_auto_injury_overrides(all_inj_entries, include_questionable=True)
+            build_sim_overrides_from_unified(all_inj_entries, tracked_sim_ids=tracked_skill_ids, include_questionable=True)
             if use_official_injuries
             else {}
         )
-        if all_inj_entries and use_official_injuries:
-            with st.expander(f"Ver {len(all_inj_entries)} jugadores en reporte oficial"):
+        if all_inj_entries:
+            _aw_cas = summarize_trench_and_defense_casualties(all_inj_entries, sel_away_norm)
+            _hm_cas = summarize_trench_and_defense_casualties(all_inj_entries, sel_home_norm)
+            st.caption(
+                f"🛡️ Bajas OL/DEF — **{sel_away_norm}**: `{_aw_cas['ol_out']} OL / {_aw_cas['def_out']} DEF` | "
+                f"**{sel_home_norm}**: `{_hm_cas['ol_out']} OL / {_hm_cas['def_out']} DEF`"
+            )
+            with st.expander(f"Ver {len(all_inj_entries)} lesionados (Ofensiva, OL, Defensa e IR)"):
                 for ie in all_inj_entries:
                     st.caption(
                         f"**{ie.full_name}** ({ie.team_abbr} - {ie.position}) • `{ie.report_status}` "
-                        f"({ie.primary_injury}) → {ie.summary_note}"
+                        f"[{ie.primary_injury}] → {ie.summary_note}"
                     )
 
         roster_preview = [
@@ -1630,18 +1651,37 @@ def main() -> None:
                 )
         else:
             if all_inj_entries:
-                st.markdown("#### Reporte Oficial de Lesiones NFL Detectado (`injuries.parquet`)")
+                st.markdown(f"#### Reporte Completo de Lesiones e IR del Partido (`{inj_source_label}`)")
+                unit_opts = [
+                    "Todas las Unidades",
+                    "QB / Skill Ofensivo",
+                    "Linea Ofensiva (OL)",
+                    "Defensiva (DEF)",
+                    "Equipos Especiales",
+                ]
+                sel_unit_f = st.radio(
+                    "Filtrar Unidad Medica",
+                    options=unit_opts,
+                    horizontal=True,
+                    key=f"tab4_injunit_{sel_game_id}",
+                )
+                shown_inj = [
+                    ie for ie in all_inj_entries
+                    if sel_unit_f == "Todas las Unidades" or ie.unit_group == sel_unit_f
+                ]
                 inj_tbl = [
                     {
                         "Equipo": ie.team_abbr,
+                        "Unidad": ie.unit_group,
                         "Jugador": ie.full_name,
                         "Pos": ie.position,
-                        "Estatus Oficial": ie.report_status,
-                        "Practica": ie.practice_status,
+                        "Estatus": ie.report_status,
+                        "Practica / Nota": ie.practice_status,
                         "Lesion": ie.primary_injury,
-                        "Traduccion Motor": ie.summary_note,
+                        "Fuente": ie.source_tag,
+                        "Impacto Motor": ie.summary_note,
                     }
-                    for ie in all_inj_entries
+                    for ie in shown_inj
                 ]
                 st.dataframe(inj_tbl, hide_index=True, use_container_width=True)
 
