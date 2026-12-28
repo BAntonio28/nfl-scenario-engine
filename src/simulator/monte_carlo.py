@@ -642,7 +642,7 @@ def _vectorized_regime_strings(diffs: NDArray[np.int16]) -> NDArray[Any]:
     return labels[idx]
 
 
-def run_monte_carlo_simulation(
+def _raw_run_monte_carlo_simulation(
     bundle: GameParameterBundle,
     n_sims: int = 10_000,
     seed: int = 2026,
@@ -766,3 +766,15 @@ def run_monte_carlo_simulation(
         went_to_ot=ot_flags,
         calibrated_scales=(float(cal_scale[0]), float(cal_scale[1])),
     )
+
+from models.calibration_4a import apply_calibration_4a
+
+
+def run_monte_carlo_simulation(
+    bundle: GameParameterBundle,
+    n_sims: int = 10_000,
+    seed: int = 2026,
+    market_anchor_weight: float = 0.78,
+) -> SimulationOutput:
+    _raw_out = _raw_run_monte_carlo_simulation(bundle=bundle, n_sims=n_sims, seed=seed, market_anchor_weight=market_anchor_weight)
+    return apply_calibration_4a(bundle, _raw_out, seed=seed)
