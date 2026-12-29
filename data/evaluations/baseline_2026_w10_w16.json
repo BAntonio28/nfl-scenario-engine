@@ -1,0 +1,101 @@
+{
+  "season": 2026,
+  "start_week": 10,
+  "end_week": 16,
+  "n_games": 104,
+  "n_sims_per_game": 2000,
+  "apply_pregame_inactives": true,
+  "winner_accuracy": 68.93,
+  "winner_brier": 0.2061,
+  "winner_logloss": 0.5981,
+  "scenario_brier_model": 0.7064,
+  "scenario_brier_baseline": 0.7684,
+  "scenario_brier_skill": 0.0806,
+  "scenario_logloss_model": 1.3675,
+  "scenario_logloss_baseline": 1.5028,
+  "scenario_predicted_freq": {
+    "S1_BLOWOUT_WIN": 23.49,
+    "S2_CLOSE_WIN": 24.05,
+    "S3_TIED": 4.93,
+    "S4_CLOSE_LOSS": 24.05,
+    "S5_BLOWOUT_LOSS": 23.49
+  },
+  "scenario_observed_freq": {
+    "S1_BLOWOUT_WIN": 23.56,
+    "S2_CLOSE_WIN": 24.52,
+    "S3_TIED": 3.85,
+    "S4_CLOSE_LOSS": 24.52,
+    "S5_BLOWOUT_LOSS": 23.56
+  },
+  "overall_player_crps": 16.278,
+  "overall_baseline_crps": 17.545,
+  "overall_crps_skill": 0.0722,
+  "overall_mae_p50": 22.419,
+  "overall_coverage_80": 81.56,
+  "by_position": [
+    {
+      "position_group": "QB",
+      "metric_name": "passing_yards",
+      "n_player_games": 219,
+      "crps_model": 47.735,
+      "crps_baseline": 45.191,
+      "crps_skill_score": -0.0563,
+      "mae_p50_model": 64.817,
+      "mae_p50_baseline": 63.009,
+      "bias_p50": -11.203,
+      "coverage_p10_p90": 76.26,
+      "exceed_p90_rate": 15.53,
+      "td_brier_model": 0.223
+    },
+    {
+      "position_group": "RB",
+      "metric_name": "scrimmage_yards",
+      "n_player_games": 615,
+      "crps_model": 15.466,
+      "crps_baseline": 17.862,
+      "crps_skill_score": 0.1342,
+      "mae_p50_model": 21.031,
+      "mae_p50_baseline": 24.59,
+      "bias_p50": -4.817,
+      "coverage_p10_p90": 79.51,
+      "exceed_p90_rate": 12.52,
+      "td_brier_model": 0.1336
+    },
+    {
+      "position_group": "WR",
+      "metric_name": "receiving_yards",
+      "n_player_games": 1010,
+      "crps_model": 14.623,
+      "crps_baseline": 15.883,
+      "crps_skill_score": 0.0793,
+      "mae_p50_model": 20.49,
+      "mae_p50_baseline": 22.415,
+      "bias_p50": -4.888,
+      "coverage_p10_p90": 82.08,
+      "exceed_p90_rate": 12.08,
+      "td_brier_model": 0.1314
+    },
+    {
+      "position_group": "TE",
+      "metric_name": "receiving_yards",
+      "n_player_games": 607,
+      "crps_model": 8.506,
+      "crps_baseline": 10.016,
+      "crps_skill_score": 0.1507,
+      "mae_p50_model": 11.737,
+      "mae_p50_baseline": 14.081,
+      "bias_p50": -2.331,
+      "coverage_p10_p90": 84.68,
+      "exceed_p90_rate": 10.38,
+      "td_brier_model": 0.0866
+    }
+  ],
+  "conditional_gain": {
+    "n_qualified_player_games": 2451,
+    "unconditional_crps": 16.278,
+    "oracle_scenario_crps": 16.236,
+    "crps_gain_yards": 0.042,
+    "unconditional_mae": 22.419,
+    "oracle_scenario_mae": 22.413
+  }
+}

@@ -134,7 +134,7 @@ def _build_single_team_bundle(
     )
 
 
-def build_game_parameter_bundle(
+def _raw_build_game_parameter_bundle(
     pbp: pl.DataFrame,
     schedules: pl.DataFrame,
     rosters_weekly: pl.DataFrame,
@@ -244,4 +244,28 @@ def build_game_parameter_bundle(
         context=context,
         home=home_bundle,
         away=away_bundle,
+    )
+
+from models.scheme_matchup_4b import compute_and_register_scheme_context
+
+
+def build_game_parameter_bundle(
+    pbp: pl.DataFrame,
+    schedules: pl.DataFrame,
+    rosters_weekly: pl.DataFrame,
+    game_id: str,
+    as_of_season: int,
+    as_of_week: int,
+    snap_counts: pl.DataFrame | None = None,
+    overrides: dict[str, AvailabilityOverride] | None = None,
+    half_life_weeks: float = 8.0,
+    weekly_ctx: WeeklyModelContext | None = None,
+    use_pregame_lineup: bool = True,
+) -> GameParameterBundle:
+    _raw_bundle = _raw_build_game_parameter_bundle(pbp, schedules, rosters_weekly, game_id, as_of_season, as_of_week, snap_counts, overrides, half_life_weeks, weekly_ctx, use_pregame_lineup)
+    return compute_and_register_scheme_context(
+        pbp,
+        _raw_bundle,
+        as_of_season=as_of_season,
+        as_of_week=as_of_week,
     )

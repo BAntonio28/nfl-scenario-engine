@@ -49,6 +49,7 @@ from evaluation.actuals import ActualGameOutcome, extract_game_actual_player_sta
 from features.point_in_time import PBP_CANONICAL_COLUMNS, build_point_in_time_pbp
 from ingestion.canonical_store import sync_canonical_store
 from models.bundle_builder import build_game_parameter_bundle
+from models.scheme_matchup_4b import set_playoff_mode_override
 from models.common import ensure_pbp_indicators, normalize_team_abbr, safe_float
 from models.injury_report import (
     InjuryReportEntry,
@@ -295,7 +296,9 @@ def _run_simulation_pipeline(
         )
     )
     tok = int(st.session_state.get("refresh_token", 0))
-    return _cached_simulation_run(game_id, as_of_s, as_of_w, sig, n_sims, tok)
+    from models.scheme_matchup_4b import is_playoff_mode_active
+    eff_tok = tok * 2 + (1 if is_playoff_mode_active(as_of_w + 1) else 0)
+    return _cached_simulation_run(game_id, as_of_s, as_of_w, sig, n_sims, eff_tok)
 
 
 def _render_matchup_header(
@@ -1006,6 +1009,12 @@ def main() -> None:
 
         st.markdown("---")
         st.markdown("### 🩺 Lesiones Oficiales y Playoffs")
+        playoff_mode_ui = st.checkbox(
+            "🏆 Activar Modo Playoffs (Rotacion Corta + 4ta Op.)",
+            value=(int(sel_week) >= 19),
+            help="Acorta la rotacion hacia titulares (WR1/RB1/TE1), eleva agresividad en 4ta op. y reduce banqueos tacticos.",
+        )
+        set_playoff_mode_override(playoff_mode_ui)
         st.caption(f"Fuentes activas: **{inj_source_label}**")
         use_official_injuries = st.checkbox(
             f"Aplicar reporte NFL ({len(all_inj_entries)} totales | {sim_inj_count} en Sim)",
